@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # === TODO ===
-# - Add packages!
+# - Install/remove packages!
 
 
 set -e  # Exit on (t)error
@@ -16,6 +16,7 @@ LIBRARY_DIR=null
 BUILD_DIR=null
 BINARY_DIR=null
 MAIN=null
+PACKAGES=()
 FLAGS=()
 
 
@@ -67,6 +68,7 @@ cli-prompt() {
 
 # === Utility ===
 config() {
+    local -a _packages
     local -a _flags
 
     while read -r line || [[ $line ]]; do
@@ -80,8 +82,9 @@ config() {
                "source-dir")  SOURCE_DIR="$value"  ;;
                "library-dir") LIBRARY_DIR="$value" ;;
                "build-dir")   BUILD_DIR="$value"   ;;
-               "binary-dir")  BINARY_DIR="$value"     ;;
+               "binary-dir")  BINARY_DIR="$value"  ;;
                "main")        MAIN="$value"        ;;
+               "packages")    _packages="$value"   ;;
                "flags")       _flags="$value"      ;;
           esac
     done < "$1.matic"
@@ -91,9 +94,17 @@ config() {
        exit 1
     fi
 
+    if [ -n "$_packages" ]; then
+       IFS=' ' read -ra PACKAGES <<< "$_packages"
+    fi
+
     if [ -n "$_flags" ]; then
        IFS=' ' read -ra FLAGS <<< "$_flags"
     fi
+
+    for i in "${!PACKAGES[@]}"; do
+        FLAGS+=("-package ${PACKAGES[$i]}")
+    done
 
     FLAGS+=("-i$SOURCE_DIR")
 
@@ -204,6 +215,12 @@ create() {
     _file+="\nmain:        $_main"
 
     cli-prompt "flags"
+    read -r _packages
+    if [ "$_packages" != "" ]; then
+       _file+="\npackages:    $_flags"
+    fi
+
+    cli-prompt "flags"
     read -r _flags
     if [ "$_flags" != "" ]; then
        _file+="\nflags:       $_flags"
@@ -281,14 +298,10 @@ clean() {
 
     cli-command "cleaning" ""
 
-    find "$BUILD_DIR" -name "*.hi" -o -name "*.o" | while read -r file; do
-         rm -f "$file"
-    done
+    find "$BUILD_DIR" -type f -print0 | xargs -0 rm -f
     rm -rf "$BUILD_DIR"
 
-    find "$BINARY_DIR" -name "*" | while read -r file; do
-         rm -f "$file"
-    done
+    find "$BINARY_DIR" -type f -print0 | xargs -0 rm -f
     rm -rf "$BINARY_DIR"
 
     cli-good    "done"
