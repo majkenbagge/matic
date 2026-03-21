@@ -214,7 +214,7 @@ create() {
     fi
     _file+="\nmain:        $_main"
 
-    cli-prompt "flags"
+    cli-prompt "packages"
     read -r _packages
     if [ "$_packages" != "" ]; then
        _file+="\npackages:    $_flags"
