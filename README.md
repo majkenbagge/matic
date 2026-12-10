@@ -9,6 +9,7 @@ A *100% Cabal/Stack-free* experience for the **true masochists** of Haskell deve
 - **`.matic` config files** (because YAML is for cowards).
 - **Gaslight HLS** into thinking your project is "normal".
 - **Watch mode** that scours your project for changes every 4 seconds (patience is a virtue you don’t have).
+- **Run tests** or don't. Please don't.
 - **Nuclear clean** (no survivors, no traces, only pain).
 - **Zero dependencies** (except `ghc`, `bash`, and your poor life choices).
 
@@ -37,8 +38,14 @@ A *100% Cabal/Stack-free* experience for the **true masochists** of Haskell deve
    ./matic watch my-project
    ```
    *Like a nervous twitch, but for your CPU.*
+
+5. **Descend into testing hell:**
+   ```sh
+   ./matic test my-project
+   ```
+   *Even less flexible and more frustrating than your regular testing suite.*
    
-4. **Clean up the evidence:**  
+6. **Clean up the evidence:**  
    ```sh
    ./matic clean my-project
    ```  
