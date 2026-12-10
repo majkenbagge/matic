@@ -437,7 +437,7 @@ cmd-test() {
         fi
 
         file=${path#"$TEST_DIR"}
-        tests=$(ghc "${FLAGS[@]}" -e "let l :: (String, Bool) -> String; l (d, r) = map c d ++ \":\" ++ show r; c '\n' = ' '; c x = x in unlines \$ map l tests" "$path") || {
+        tests=$(ghc "${FLAGS[@]}" -e "let l :: (String, Bool) -> String; l (d, r) = map c d ++ \":\" ++ show r; c '\n' = ' '; c x = x in putStr \$ unlines \$ map l tests" "$path") || {
             cli-bad "oh no!" "\`ghc -e\` failed on \"$path\""
             exit 1
         }
