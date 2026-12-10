@@ -4,7 +4,7 @@
 # - Install/remove packages!
 
 
-set -e  # Exit on (t)error
+set -euo pipefail  # Exit on (t)error
 
 
 # === Globals ===
@@ -23,408 +23,503 @@ FLAGS=()
 
 # === CLI helpers ===
 cli-indent() {
-    local _indent=$((INDENT - ${#1}))
+    local -r -i indent=$((INDENT - ${#1}))
 
     if [ "$INDENT" -gt 0 ]; then
-       printf "%*s" $_indent ""
+        printf "%*s" $indent ""
     else
-       printf ""
+        printf ""
     fi
 }
+
 
 cli-format() {
     printf "\033[%sm%s\033[0m" "$1" "$2"
 }
 
+
 cli-title() {
     cli-format "$1" "[$2]"
 }
 
+
 cli-header() {
-    echo -e "$(cli-title 31 "$1")"
+    printf "%s\n" "$(cli-title 31 "$1")"
 }
+
 
 cli-good() {
-    echo -e "$(cli-title 32 "$1")"
+    printf "%s\n" "$(cli-title 32 "$1")"
 }
+
 
 cli-bad() {
-    echo -e "$(cli-title 31 "$1") $(cli-indent "$1")$2"
+    printf "%s %s%s\n" "$(cli-title 31 "$1")" "$(cli-indent "$1")" "$2"
 }
+
 
 cli-command() {
-    echo -e "$(cli-title 36 "$1") $(cli-indent "$1")$2"
+    printf "%s %s%s\n" "$(cli-title 36 "$1")" "$(cli-indent "$1")" "$2"
 }
+
 
 cli-info() {
-    local _title="info"
+    local -r title="info"
 
-    echo -e "$(cli-title 34 "$_title") $(cli-indent "$_title")$1"
+    printf "%s %s%s\n" "$(cli-title 34 "$title")" "$(cli-indent "$title")" "$1"
 }
+
 
 cli-pure() {
-    echo -e "   $(cli-indent "")$1"
+    printf "   %s%s\n" "$(cli-indent "")" "$1"
 }
 
+
 cli-prompt() {
-    echo -e -n "$(cli-title 35 "$1?") $(cli-indent "$1?")"
+    local prompt
+    local value
+
+    prompt="$(cli-title 35 "$1?") $(cli-indent "$1?")"
+
+    if [ -n "${2:-}" ]; then
+        prompt+=$(cli-format 2 "[$2] ")
+    fi
+
+    read -r -p "$prompt" value
+
+    if [ -n "${2:-}" ]; then
+        value=${value:-"$2"}
+    fi
+
+    printf "%s" "$value"
 }
 
 
 # === Utility ===
+trim() {
+    local text=$1
+
+    text="${text#"${text%%[![:space:]]*}"}"
+    text="${text%"${text##*[![:space:]]}"}"
+
+    printf '%s' "$text"
+}
+
+
 config() {
-    local -a _packages
-    local -a _flags
+    local packages
+    local flags
+    local line
+    local p
 
     while read -r line || [[ $line ]]; do
-          IFS=':' read -ra parts <<< "$line"
+        local -a parts
+        local    key
+        local    value
 
-          key=$(echo "${parts[0]}" | xargs)
-          value=$(echo "${parts[1]}" | xargs)
+        IFS=':' read -ra parts <<< "$line"
 
-          case "$key" in
-               "name")        NAME="$value"        ;;
-               "source-dir")  SOURCE_DIR="$value"  ;;
-               "library-dir") LIBRARY_DIR="$value" ;;
-               "build-dir")   BUILD_DIR="$value"   ;;
-               "binary-dir")  BINARY_DIR="$value"  ;;
-               "test-dir")    TEST_DIR="$value"    ;;
-               "main")        MAIN="$value"        ;;
-               "packages")    _packages="$value"   ;;
-               "flags")       _flags="$value"      ;;
-          esac
+        key=$(trim "${parts[0]}")
+        value=$(trim "${parts[1]}")
+
+        case "$key" in
+            "name")        NAME="$value"        ;;
+            "source-dir")  SOURCE_DIR="$value"  ;;
+            "library-dir") LIBRARY_DIR="$value" ;;
+            "build-dir")   BUILD_DIR="$value"   ;;
+            "binary-dir")  BINARY_DIR="$value"  ;;
+            "test-dir")    TEST_DIR="$value"    ;;
+            "main")        MAIN="$value"        ;;
+            "packages")    packages="$value"    ;;
+            "flags")       flags="$value"       ;;
+        esac
     done < "$1.matic"
 
     if [ -z "$NAME" ] || [ -z "$SOURCE_DIR" ] || [ -z "$BUILD_DIR" ] || [ -z "$BINARY_DIR" ] || [ -z "$MAIN" ]; then
-       cli-bad "oh no!" "the project's .matic file is missing one or more values"
-       exit 1
+        cli-bad "oh no!" "the project's .matic file is missing one or more values"
+        exit 1
     fi
 
-    if [ -n "$_packages" ]; then
-       IFS=' ' read -ra PACKAGES <<< "$_packages"
+    if [ -n "$packages" ]; then
+        IFS=' ' read -ra PACKAGES <<< "$packages"
     fi
 
-    if [ -n "$_flags" ]; then
-       IFS=' ' read -ra FLAGS <<< "$_flags"
+    if [ -n "$flags" ]; then
+        IFS=' ' read -ra FLAGS <<< "$flags"
     fi
 
-    for i in "${!PACKAGES[@]}"; do
-        FLAGS+=("-package ${PACKAGES[$i]}")
+    for p in "${!PACKAGES[@]}"; do
+        FLAGS+=("-package" "${PACKAGES[$p]}")
     done
 
     FLAGS+=("-i$SOURCE_DIR")
 
     if [ -n "$LIBRARY_DIR" ]; then
-       FLAGS+=("-i$LIBRARY_DIR")
+        FLAGS+=("-i$LIBRARY_DIR")
     fi
 }
 
+
 make-dir() {
     if [ -d "$1" ]; then
-       cli-info "found directory \"$1\""
+        cli-info "found directory \"$1\""
     else
-       cli-info "creating directory \"$1\""
-       mkdir -p "$1"
+        cli-info "creating directory \"$1\""
+        mkdir -p "$1"
     fi
+}
+
+
+make-file() {
+    if [ -f "$1" ]; then
+        cli-info "found file \"$1\""
+    else
+        cli-info "creating file \"$1\""
+        echo -e "$2" > "$1"
+    fi
+}
+
+
+get-state() {
+    find "$@" -type f -print0 | xargs -0 shasum | awk '{print $1}' | sort
 }
 
 
 # === Flags ===
 flag-gaslight() {
-    local _hie
+    local hie
+    local f
 
     INDENT=11
 
     cli-command "gaslighting" "gaslighting, gatekeeping & girlbossing hls"
     cli-pure                  "(you might want to restart your editor)"
 
-    _hie="cradle:\n  direct:\n    arguments:"
+    hie="cradle:\n  direct:\n    arguments:"
 
-    for i in "${!FLAGS[@]}"; do
-        _hie+="\n      - ${FLAGS[$i]}"
+    for f in "${!FLAGS[@]}"; do
+        hie+="\n      - ${FLAGS[$f]}"
     done
 
-    _hie+="\n      - -fno-code"
+    hie+="\n      - -fno-code"
 
-    echo -e "$_hie" > "hie.yaml"
+    echo -e "$hie" > "hie.yaml"
 
     cli-good "done"
 }
 
+
 flags() {
-    case "$1" in
-         -gaslight) flag-gaslight ;;
-         *)                       ;;
-    esac
+    local -a args=("$@")
+    local f
+
+    for f in "${!args[@]}"; do
+        case "${args[$f]}" in
+            -gaslight) flag-gaslight ;;
+            *)                       ;;
+        esac
+    done
 }
 
-# === Create ===
-create() {
-    local _file=""
-    local _name
-    local _source_dir
-    local _library_dir
-    local _build_dir
-    local _binary_dir
-    local _test_dir
-    local _main
-    local _packages
-    local _flags
+
+# === Commands ===
+cmd-create() {
+    local file=""
+    local name
+    local source_dir
+    local library_dir
+    local build_dir
+    local binary_dir
+    local test_dir
+    local main
+    local packages
+    local flags
 
     INDENT=18
 
-    cli-command "creating" "starting a new .matic file"
+    cli-command "creating" "starting an illustrious new .matic file"
 
-    cli-prompt  "project name"
-    read -r _name
-    if [ -z "$_name" ]; then
-       cli-bad "oh no!" "your project needs a name"
-       exit 1
-    fi
-    _file+="name:        $_name"
+    # == Project name ==
+    name=$(cli-prompt "project name")
 
-    cli-prompt "source directory"
-    read -r _source_dir
-    if [ -z "$_source_dir" ]; then
-       _source_dir="src"
-    fi
-    make-dir "$_source_dir"
-    _file+="\nsource-dir:  $_source_dir"
-
-    cli-prompt "library directory"
-    read -r _library_dir
-    if [ -n "$_library_dir" ]; then
-        make-dir "$_library_dir"
-       _file+="\nlibrary-dir: $_library_dir"
+    if [ -z "$name" ]; then
+        cli-bad "oh no!" "your project needs a name"
+        exit 1
+    elif [ -f "$name.matic" ]; then
+        cli-bad "oh no!" "a .matic file for project name \"$name\" already exists"
+        exit 1
     fi
 
-    cli-prompt "build directory"
-    read -r _build_dir
-    if [ -z "$_build_dir" ]; then
-       _build_dir="build"
-    fi
-    make-dir "$_build_dir"
-    _file+="\nbuild-dir:   $_build_dir"
+    file+="name:        $name"
 
-    cli-prompt "binary directory"
-    read -r _binary_dir
-    if [ -z "$_binary_dir" ]; then
-       _binary_dir="bin"
-    fi
-    make-dir "$_binary_dir"
-    _file+="\nbinary-dir:  $_binary_dir"
+    # == Source directory ==
+    source_dir=$(cli-prompt "source directory" "src")
 
-    cli-prompt "test directory"
-    read -r _test_dir
-    if [ -n "$_test_dir" ]; then
-       make-dir "$_test_dir"
-       if [ -f "$_test_dir/$_name.hs" ]; then
-          cli-info "found file \"$_test_dir/$_name.hs\""
-       else
-          cli-info "creating file \"$_test_dir/$_name.hs\""
-          echo -e "module Test (tests) where\n\n\ntests :: [(String, Bool)]\ntests = [(\"equal\", (1 + 1) == 2)]" > "$_source_dir/$_main"
-       fi
-       _file+="\ntest-dir:    $_test_dir"
+    make-dir "$source_dir"
+
+    file+="\nsource-dir:  $source_dir"
+
+    # == Library directory ==
+    library_dir=$(cli-prompt "library directory")
+
+    if [ -n "$library_dir" ]; then
+        make-dir "$library_dir"
+
+        file+="\nlibrary-dir: $library_dir"
     fi
 
-    cli-prompt "main file"
-    read -r _main
-    if [ -z "$_main" ]; then
-       _main="main.hs"
-    fi
-    if [ -f "$_source_dir/$_main" ]; then
-       cli-info "found file \"$_main\""
-    else
-       cli-info "creating file \"$_main\""
-       echo -e "module Main where\n\n\nmain :: IO ()\nmain = putStrLn \"hi!\"" > "$_source_dir/$_main"
-    fi
-    _file+="\nmain:        $_main"
+    # == Build directory ==
+    build_dir=$(cli-prompt "build directory" "build")
 
-    cli-prompt "packages"
-    read -r _packages
-    if [ -n "$_packages" ]; then
-       _file+="\npackages:    $_packages"
+    file+="\nbuild-dir:   $build_dir"
+
+    # == Binary directory ==
+    binary_dir=$(cli-prompt "binary directory" "bin")
+
+    file+="\nbinary-dir:  $binary_dir"
+
+    # == Test directory ==
+    test_dir=$(cli-prompt "test directory")
+
+    if [ -n "$test_dir" ]; then
+        local module
+
+        module="$(tr "[:lower:]" "[:upper:]" <<< "${name:0:1}")${name:1}"
+
+        make-dir "$test_dir"
+        make-file "$test_dir/$name.hs" "module Test.$module (tests) where\n\n\ntests :: [(String, Bool)]\ntests = [(\"equal\", (1 + 1) == 2)]"
+
+        file+="\ntest-dir:    $test_dir"
     fi
 
-    cli-prompt "flags"
-    read -r _flags
-    if [ -n "$_flags" ]; then
-       _file+="\nflags:       $_flags"
+    # == Main file ==
+    main=$(cli-prompt "main file" "main.hs")
+
+    make-file "$source_dir/$main" "module Main where\n\n\nmain :: IO ()\nmain = putStrLn \"hi!\""
+
+    file+="\nmain:        $main"
+
+    # == Packages ==
+    packages=$(cli-prompt "packages")
+
+    if [ -n "$packages" ]; then
+        file+="\npackages:    $packages"
     fi
 
-    cli-info "creating .matic file \"$_name.matic\""
-    echo -e "$_file" > "$_name.matic"
+    # == Flags ==
+    flags=$(cli-prompt "flags")
+
+    if [ -n "$flags" ]; then
+        file+="\nflags:       $flags"
+    fi
+
+    # == File ==
+    cli-info "creating .matic file \"$name.matic\""
+    echo -e "$file" > "$name.matic"
 
     cli-good "done"
 }
 
-# === Build ===
-build() {
+
+cmd-build() {
     INDENT=8
 
     cli-command "building" "$NAME"
-    make-dir    "$BUILD_DIR"
-    make-dir    "$BINARY_DIR"
-    cli-info    "building \"$BINARY_DIR/$NAME\""
-    ghc --make "${FLAGS[@]}" -outputdir "$BUILD_DIR" -o "$BINARY_DIR/$NAME" "$SOURCE_DIR/$MAIN"
-    cli-good    "done"
+
+    if ! [ -f "$SOURCE_DIR/$MAIN" ]; then
+        cli-bad "oh no!" "the project has no main file ($SOURCE_DIR/$MAIN)"
+        exit 1
+    fi
+
+    make-dir "$BUILD_DIR"
+    make-dir "$BINARY_DIR"
+
+    cli-info "compiling \"$BINARY_DIR/$NAME\""
+
+    if ! ghc --make "${FLAGS[@]}" -outputdir "$BUILD_DIR" -o "$BINARY_DIR/$NAME" "$SOURCE_DIR/$MAIN"; then
+        cli-bad "oh no!" "\`ghc --make\` failed on \"$SOURCE_DIR/$NAME\""
+        exit 1
+    fi
+
+    cli-good "done"
 }
 
-# === Run ===
-run() {
+
+cmd-run() {
+    cmd-build || exit 1
+
     INDENT=7
 
     cli-command "running" "$BINARY_DIR/$NAME"
+
+    if ! [ -f "$BINARY_DIR/$NAME" ]; then
+        cli-bad "oh no!" "the project binary does not exist ($BINARY_DIR/$NAME)"
+        exit 1
+    fi
+
     ./"$BINARY_DIR/$NAME"
-    cli-good    "done"
+
+    cli-good "done"
 }
 
-# === Watch ===
-watch() {
-    local _state
-    local _next
+
+cmd-watch() {
+    local state
+    local next
 
     INDENT=8
 
     if [ -n "$LIBRARY_DIR" ]; then
-       cli-command "watching" "directories \"$SOURCE_DIR\", \"$LIBRARY_DIR\""
-       _state=$(find "$SOURCE_DIR" "$LIBRARY_DIR" -type f -print0 | xargs -0 shasum | awk '{print $1}' | sort -n)
+        cli-command "watching" "directories \"$SOURCE_DIR\", \"$LIBRARY_DIR\""
+        state=$(get-state "$SOURCE_DIR" "$LIBRARY_DIR")
     else
-       cli-command "watching" "directory \"$SOURCE_DIR\""
-       _state=$(find "$SOURCE_DIR" -type f -print0 | xargs -0 shasum | awk '{print $1}' | sort -n)
+        cli-command "watching" "directory \"$SOURCE_DIR\""
+        state=$(get-state "$SOURCE_DIR")
     fi
 
-    cli-pure    "(press ⌃c to stop)"
+    cli-pure "(press ⌃c to stop)"
 
-    build
-    run
+    cmd-run || cli-bad "oh no!" "build failed — waiting for changes"
 
     while true; do
-          if [ -n "$LIBRARY_DIR" ]; then
-             _next=$(find "$SOURCE_DIR" "$LIBRARY_DIR" -type f -print0 | xargs -0 shasum | awk '{print $1}' | sort -n)
-          else
-             _next=$(find "$SOURCE_DIR" -type f -print0 | xargs -0 shasum | awk '{print $1}' | sort -n)
-          fi
+        if [ -n "$LIBRARY_DIR" ]; then
+            next=$(get-state "$SOURCE_DIR" "$LIBRARY_DIR")
+        else
+            next=$(get-state "$SOURCE_DIR")
+        fi
 
-          if [[ "$_state" != "$_next" ]]; then
-             cli-info "something changed"
-             build
-             run
-             _state="$_next"
-          fi
+        if [[ "$state" != "$next" ]]; then
+            cli-info "something changed"
+            cmd-run || cli-bad "oh no!" "build failed — waiting for changes"
+            state="$next"
+        fi
 
-          sleep 4
+        sleep 4
     done
 }
 
-# === Test ===
-test() {
-    local _files=()
-    local _oks=()
-    local _not_oks=()
-    local _cf=0
-    local _co=0
-    local _cn=0
-    local _cw
-    local _path
+
+cmd-test() {
+    local -a files=()
+    local -a oks=()
+    local -a not_oks=()
+    local -i cf=0
+    local -i co=0
+    local -i cn=0
+    local    cw
+    local    path
 
     INDENT=7
 
     cli-command "testing" "$NAME"
 
     if [ -z "$TEST_DIR" ]; then
-       cli-bad "oh no!" "the project's .matic file is missing a test directory (test-dir)"
-       exit 1
+        cli-bad "oh no!" "the project's .matic file is missing a test directory (test-dir)"
+        exit 1
     fi
 
     if ! [ -d "$TEST_DIR" ]; then
-       cli-bad "oh no!" "the project has no test directory ($TEST_DIR)"
-       exit 1
+        cli-bad "oh no!" "the project has no test directory ($TEST_DIR)"
+        exit 1
     fi
 
-    for _path in $TEST_DIR/*.hs; do
-        local _file
-        local _tests
-        local _ok=0
-        local _not_ok=0
-        local _line
-        local _i
+    for path in "$TEST_DIR"/*.hs; do
+        local    file
+        local    tests
+        local -i ok=0
+        local -i not_ok=0
+        local    line
+        local -i i
 
-        if ! [ -f "$_path" ]; then
-           cli-bad "oh no!" "no tests found"
-           exit 1
+        if ! [ -f "$path" ]; then
+            cli-bad "oh no!" "no tests found in test directory ($TEST_DIR)"
+            exit 1
         fi
 
-        _file=${_path#"$TEST_DIR"}
-        _tests=$(ghc "${FLAGS[@]}" -e "let l a (d :: String, r :: Bool) = a ++ \"\n\" ++ map n d ++ \":\" ++ show r; n c = if c == '\n' then ' ' else c in putStr \$ drop 1 \$ foldl l \"\" tests" "$_path")
+        file=${path#"$TEST_DIR"}
+        tests=$(ghc "${FLAGS[@]}" -e "let l :: (String, Bool) -> String; l (d, r) = map c d ++ \":\" ++ show r; c '\n' = ' '; c x = x in unlines \$ map l tests" "$path") || {
+            cli-bad "oh no!" "\`ghc -e\` failed on \"$path\""
+            exit 1
+        }
 
-        while read -r _line || [[ $_line ]]; do
-              local _result
+        while read -r line || [[ $line ]]; do
+            local -a parts
+            local    result
 
-              IFS=':' read -ra parts <<< "$_line"
+            IFS=':' read -ra parts <<< "$line"
 
-              if [ "${parts[1]}" = "True" ]; then
-                 _result=$(cli-format 32 "ok")
-                 _ok=$((_ok + 1))
-              else
-                 _result=$(cli-format 31 "not ok")
-                 _not_ok=$((_not_ok + 1))
-              fi
+            if [ "${parts[1]}" = "True" ]; then
+                result=$(cli-format 32 "ok")
+                ok=$((ok + 1))
+            else
+                result=$(cli-format 31 "not ok")
+                not_ok=$((not_ok + 1))
+            fi
 
-              cli-pure "$_file → ${parts[0]} → $_result"
-        done <<< "$_tests"
+            cli-pure "$file → ${parts[0]} → $result"
+        done <<< "$tests"
 
-        _files+=("$_file")
-        _oks+=($_ok)
-        _not_oks+=($_not_ok)
+        files+=("$file")
+        oks+=("$ok")
+        not_oks+=("$not_ok")
 
-        if [[ ${#_file} > $_cf ]]; then
-           _cf=${#_file}
+        if [[ ${#file} -gt $cf ]]; then
+            cf=${#file}
         fi
 
-        if [[ ${#_ok} > $_co ]]; then
-           _co=${#_ok}
+        if [[ ${#ok} -gt $co ]]; then
+            co=${#ok}
         fi
 
-        if [[ ${#_not_ok} > $_cn ]]; then
-           _cn=${#_not_ok}
+        if [[ ${#not_ok} -gt $cn ]]; then
+            cn=${#not_ok}
         fi
     done
 
-    _cw=$(printf "%$((_cf + _co + _cn + 18))s" | tr " " "─")
+    cw=$(printf "%$((cf + co + cn + 18))s" | tr " " "─")  # 18 = " " + " → " + " ok" + " | " + " not ok" + " "
 
-    cli-pure    "┌${_cw}┐"
+    cli-pure "┌${cw}┐"
 
-    for _i in "${!_files[@]}"; do
-        local _f=$(printf "%-*s" $_cf "${_files[_i]}")
-        local _o=$(printf "%*s" $_co "${_oks[_i]}")
-        local _n=$(printf "%*s" $_cn "${_not_oks[_i]}")
+    for i in "${!files[@]}"; do
+        local f
+        local o
+        local n
 
-        cli-pure "│ $_f → $(cli-format 32 "$_o ok") | $(cli-format 31 "$_n not ok") │"
+        f=$(printf "%-*s" $cf "${files[$i]}")
+        o=$(printf "%*s" $co "${oks[$i]}")
+        n=$(printf "%*s" $cn "${not_oks[$i]}")
+
+        cli-pure "│ $f → $(cli-format 32 "$o ok") | $(cli-format 31 "$n not ok") │"
     done
 
-    cli-pure    "└${_cw}┘"
+    cli-pure "└${cw}┘"
 
-    cli-good    "done"
+    cli-good "done"
 }
 
-# === Clean ===
-clean() {
+
+cmd-clean() {
     INDENT=8
 
-    cli-command "cleaning" ""
+    cli-command "cleaning" "dusting, scrubbing & tidying up"
 
-    find "$BUILD_DIR" -type f -print0 | xargs -0 rm -f
-    rm -rf "$BUILD_DIR"
+    if [ -d "$BUILD_DIR" ]; then
+        cli-info "nuking directory \"$BUILD_DIR\""
+        # find "$BUILD_DIR" -type f -print0 | xargs -0 rm -f
+        rm -rf "$BUILD_DIR"
+    fi
 
-    find "$BINARY_DIR" -type f -print0 | xargs -0 rm -f
-    rm -rf "$BINARY_DIR"
+    if [ -d "$BINARY_DIR" ]; then
+        cli-info "nuking directory \"$BINARY_DIR\""
+        # find "$BINARY_DIR" -type f -print0 | xargs -0 rm -f
+        rm -rf "$BINARY_DIR"
+    fi
 
-    cli-good    "done"
+    cli-good "done"
 }
 
-# === Usage ===
-usage() {
+
+cmd-usage() {
     INDENT=8
 
     cli-command "usage"    "$0 {command} {flags}"
@@ -437,31 +532,37 @@ usage() {
     cli-command "flags"    "-gaslight    → bullies hls into shutting up forever"
 }
 
+
+
 # === CLI ===
+printf "\n"
+
 cli-header "haskell build-o-matic™ 5000"
-case "$1" in
-     create) create
-             ;;
-     build)  config "$2"
-             flags "$3"
-             build
-             ;;
-     run)    config "$2"
-             flags "$3"
-             build
-             run
-             ;;
-     watch)  config "$2"
-             flags "$3"
-             watch
-             ;;
-     test)   config "$2"
-             flags "$3"
-             test
-             ;;
-     clean)  config "$2"
-             clean
-             ;;
-     *)      usage
-             ;;
+
+case "${1:-}" in
+    create) cmd-create
+            ;;
+    build)  config "$2"
+            flags "$@"
+            cmd-build
+            ;;
+    run)    config "$2"
+            flags "$@"
+            cmd-run
+            ;;
+    watch)  config "$2"
+            flags "$@"
+            cmd-watch
+            ;;
+    test)   config "$2"
+            flags "$@"
+            cmd-test
+            ;;
+    clean)  config "$2"
+            cmd-clean
+            ;;
+    *)      cmd-usage
+            ;;
 esac
+
+printf "\n"
